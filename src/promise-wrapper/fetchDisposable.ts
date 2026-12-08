@@ -1,10 +1,11 @@
-// A fake fetch for the demo. It answers from an in-memory table after a fixed delay, and logs when each request starts
+// A fake fetch for the demo. It answers from an in-memory table after a random delay, and logs when each request starts
 // and ends, so the request waterfall shows up in the log.
 import { log } from '../log';
 import type { ItemCleanupPair } from './disposable-types';
 import { type NotSet, type PromiseWrapper, wrapPromise } from './PromiseWrapper';
 
-const DELAY_MS = 1000;
+// Each request takes 500 to 2000 ms, so parallel requests finish at visibly different times.
+const randomDelayMs = (): number => 500 + Math.random() * 1500;
 
 type FakeUser = {
   readonly avatarUrl: string;
@@ -44,7 +45,7 @@ function respond(url: string): FakeUser | null {
 }
 
 /**
- * Starts a fake request named `name` now. The wrapper resolves with `answer()` after DELAY_MS, or rejects with what
+ * Starts a fake request named `name` now. The wrapper resolves with `answer()` after a random delay, or rejects with what
  * `answer` throws. The cleanup cancels the request if it has not ended; the wrapper of a cancelled request never
  * settles.
  */
@@ -63,7 +64,7 @@ function fakeRequest<T>(name: string, answer: () => T): ItemCleanupPair<PromiseW
         log(`request ${name} failed`);
         reject(error);
       }
-    }, DELAY_MS);
+    }, randomDelayMs());
   });
   return [
     wrapPromise<T>(promise),
@@ -78,7 +79,7 @@ function fakeRequest<T>(name: string, answer: () => T): ItemCleanupPair<PromiseW
 }
 
 /**
- * Starts the request now. The wrapper resolves with the response body after DELAY_MS. The cleanup cancels the request
+ * Starts the request now. The wrapper resolves with the response body after a random delay. The cleanup cancels the request
  * if it has not ended; the wrapper of a cancelled request never settles.
  */
 export function fetchDisposable<T>(url: string): ItemCleanupPair<PromiseWrapper<T>> {
@@ -87,7 +88,7 @@ export function fetchDisposable<T>(url: string): ItemCleanupPair<PromiseWrapper<
 }
 
 /**
- * Starts loading the image at `url` now. The wrapper resolves with `url` after DELAY_MS, once the image is loaded. The
+ * Starts loading the image at `url` now. The wrapper resolves with `url` after a random delay, once the image is loaded. The
  * fake image server serves only the users' avatars; the log names an image by the user whose avatar it is, since the
  * data URI itself is too long to read.
  */
