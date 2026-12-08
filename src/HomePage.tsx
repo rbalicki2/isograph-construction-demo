@@ -1,5 +1,5 @@
 // Query.HomePage, converted by hand like the fields in User.tsx.
-import { type Friend, FriendList } from './friends';
+import { type Friend, FRIEND_SLOT, FriendList } from './friends';
 import { log } from './log';
 import type { ItemCleanupPair, PromiseWrapper } from './promise-wrapper';
 import { Suspense } from 'react';
@@ -48,11 +48,13 @@ export const HomePage = ({
           <data.user.Avatar size={48} />
         </Suspense>
         <p>Best friend</p>
-        <Suspense fallback={<p>Loading best friend...</p>}>
-          <data.user.bestFriend.FriendCard size={32} />
-        </Suspense>
+        <div style={FRIEND_SLOT}>
+          <Suspense fallback={<span>Loading best friend...</span>}>
+            <data.user.bestFriend.FriendCard size={32} />
+          </Suspense>
+        </div>
         <p>Friends</p>
-        <Suspense fallback={<p>Loading friends...</p>}>
+        <Suspense fallback={<div style={{ height: 40 }}>Loading friends...</div>}>
           <FriendList friends={data.user.friends} />
         </Suspense>
       </main>
