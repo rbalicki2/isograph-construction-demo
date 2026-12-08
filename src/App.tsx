@@ -1,0 +1,40 @@
+import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
+// const loadHomePage = iso(`entrypoint Query.HomePage`);
+// The Babel plugin would replace the literal with this import.
+import loadHomePage from './__isograph/Query/HomePage/entrypoint';
+import { logEntries, subscribeToLog } from './log';
+import type { Component } from './runtime';
+
+export function App() {
+  const [HomePage, setHomePage] = useState<Component<{}> | null>(null);
+
+  // Constructs the entrypoint once, after the first render. Construction starts the /user request; the cleanup calls
+  // every field's cleanup, which cancels any request still in flight.
+  useEffect(() => {
+    const [value, cleanup] = loadHomePage({});
+    // The entrypoint's value is HomePage's value. `construct` returns `unknown`; the compiler would type the entrypoint.
+    setHomePage(() => value as Component<{}>);
+    return cleanup;
+  }, []);
+
+  return (
+    <>
+      {/* Avatar suspends in readPromise until /users/u2 ends. */}
+      <Suspense fallback={<p>Loading the avatar...</p>}>{HomePage === null ? null : <HomePage />}</Suspense>
+      <Log />
+    </>
+  );
+}
+
+function Log() {
+  const entries = useSyncExternalStore(subscribeToLog, logEntries);
+  return (
+    <ul>
+      {entries.map((entry, index) => (
+        <li key={index}>
+          <code>{entry.ms} ms</code> {entry.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
