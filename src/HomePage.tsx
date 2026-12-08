@@ -13,6 +13,7 @@ import {
   readPromise,
   wrapResolvedValue,
 } from './promise-wrapper';
+import { Suspense } from 'react';
 import type { Component } from './runtime';
 
 type UserJson = { readonly avatarUrl: string; readonly bestFriendId: string | null };
@@ -101,26 +102,47 @@ export const Avatar = ({
   ];
 };
 
-// data.user.bestFriend.Avatar is Avatar's value.
+// data.user.Avatar and data.user.bestFriend.Avatar are Avatar's values, one per record. Each suspends inside its own
+// boundary, so each step of the waterfall is visible.
 
 // export const HomePage = iso(`
 //   field Query.HomePage {
-//     user { bestFriend { Avatar } }
+//     user { Avatar bestFriend { Avatar } }
 //   }
 // `)(({ data }): ItemCleanupPair<Component<{}>> => {
 //   console.log('creating HomePage');
-//   return [() => <main><data.user.bestFriend.Avatar size={32} /></main>, () => console.log('destroying HomePage')];
+//   return [
+//     () => (
+//       <main>
+//         <Suspense fallback={<p>Loading user...</p>}><data.user.Avatar size={48} /></Suspense>
+//         <Suspense fallback={<p>Loading best friend...</p>}><data.user.bestFriend.Avatar size={32} /></Suspense>
+//       </main>
+//     ),
+//     () => console.log('destroying HomePage'),
+//   ];
 // });
 export const HomePage = ({
   data,
 }: {
-  readonly data: { readonly user: { readonly bestFriend: { readonly Avatar: Component<{ size: number }> } } };
+  readonly data: {
+    readonly user: {
+      readonly Avatar: Component<{ size: number }>;
+      readonly bestFriend: { readonly Avatar: Component<{ size: number }> };
+    };
+  };
 }): ItemCleanupPair<Component<{}>> => {
   log('creating HomePage');
   return [
     () => (
       <main>
-        <data.user.bestFriend.Avatar size={32} />
+        <p>User</p>
+        <Suspense fallback={<p>Loading user...</p>}>
+          <data.user.Avatar size={48} />
+        </Suspense>
+        <p>Best friend</p>
+        <Suspense fallback={<p>Loading best friend...</p>}>
+          <data.user.bestFriend.Avatar size={32} />
+        </Suspense>
       </main>
     ),
     () => log('destroying HomePage'),

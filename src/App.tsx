@@ -19,8 +19,8 @@ export function App() {
 
   return (
     <>
-      {/* Avatar suspends in readPromise until /users/u2 ends. */}
-      <Suspense fallback={<p>Loading the avatar...</p>}>{HomePage === null ? null : <HomePage />}</Suspense>
+      {/* HomePage never suspends; its two Avatars suspend inside their own boundaries. */}
+      <Suspense fallback={null}>{HomePage === null ? null : <HomePage />}</Suspense>
       <Log />
     </>
   );
