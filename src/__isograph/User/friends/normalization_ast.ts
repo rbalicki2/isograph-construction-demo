@@ -2,9 +2,21 @@
 // src/__isograph/User/friends/normalization_ast.ts
 // The item plan of `friends { FriendCard }` in HomePage's selection: the selection set `{ FriendCard }` on one friend.
 // User.friends runs `construct` on it once per friend, with the friend's id as the variable `id`. Node 0 is the
-// friend's record; the last node is the selection set on it.
-import { FriendAvatar, FriendCard, avatarUrl, image, name, userById } from '../../../User';
-import { identity, type NormalizationAst } from '../../../runtime';
+// friend's record; the last node is the selection set on it, which waits for that record through the `map` of User's
+// carrier.
+import type { ItemCleanupPair } from '../../../promise-wrapper';
+import { FriendAvatar, FriendCard, avatarUrl, image, name, User, type UserCarrier, userById } from '../../../User';
+import type { NormalizationAst } from '../../../runtime';
+
+// The field of a selection set on a User record. Its value is in User's carrier, and is there once the record is: null
+// when there is no user, and the selection set's data otherwise.
+const selectionSetOnUser = ({
+  data,
+  self,
+}: {
+  readonly data: unknown;
+  readonly self: User;
+}): ItemCleanupPair<UserCarrier<unknown>> => [User.map(self, (u) => (u === null ? null : data)), () => {}];
 
 const normalizationAst: NormalizationAst = {
   nodes: [
@@ -29,8 +41,8 @@ const normalizationAst: NormalizationAst = {
         { alias: 'FriendAvatar', node: 4 },
       ],
     },
-    // 6. A selection set: `{ FriendCard }` on node 0's record, the item plan's value.
-    { field: () => identity, args: {}, record: 0, selects: [{ alias: 'FriendCard', node: 5 }] },
+    // 6. A selection set: `{ FriendCard }` on node 0's record, the item plan's value. It waits for the friend's record.
+    { field: () => selectionSetOnUser, args: {}, record: 0, selects: [{ alias: 'FriendCard', node: 5 }] },
   ],
 };
 export default normalizationAst;

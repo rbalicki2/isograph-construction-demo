@@ -4,16 +4,18 @@ import friendPlan from './__isograph/User/friends/normalization_ast';
 import {
   chainDisposable,
   type ItemCleanupPair,
-  type PromiseWrapper,
   readPromise,
   wrapResolvedValue,
 } from './promise-wrapper';
 import { Suspense } from 'react';
 import { type Component, construct } from './runtime';
-import type { User } from './User';
+import type { User, UserCarrier } from './User';
 
-/** The value of a friend's item plan: the selection set `{ FriendCard }` on that friend. */
-export type Friend = { readonly FriendCard: Component<{ size: number }> };
+/**
+ * The value of a friend's item plan: the selection set `{ FriendCard }` on that friend, in User's carrier. It is there
+ * once the friend's record is, and is null when there is no such user.
+ */
+export type Friend = UserCarrier<{ readonly FriendCard: Component<{ size: number }> } | null>;
 
 // A list, handled entirely inside this field: the runtime constructs it once, like any other field, and does not know
 // that its value is a list. Once the user resolves, the field runs `construct` on the item plan (the selection set
@@ -23,7 +25,7 @@ export type Friend = { readonly FriendCard: Component<{ size: number }> };
 
 // export const friends = iso(`
 //   field User.friends to Array<User>
-// `)(({ self }): ItemCleanupPair<PromiseWrapper<ReadonlyArray<Friend>>> =>
+// `)(({ self }): ItemCleanupPair<UserCarrier<ReadonlyArray<Friend>>> =>
 //   chainDisposable(self, (u) => {
 //     const items = (u?.friendIds ?? []).map((id) => construct(friendPlan, { id }));
 //     return [
@@ -32,7 +34,7 @@ export type Friend = { readonly FriendCard: Component<{ size: number }> };
 //     ];
 //   }),
 // );
-export const friends = ({ self }: { readonly self: User }): ItemCleanupPair<PromiseWrapper<ReadonlyArray<Friend>>> =>
+export const friends = ({ self }: { readonly self: User }): ItemCleanupPair<UserCarrier<ReadonlyArray<Friend>>> =>
   chainDisposable(self, (u) => {
     // `construct` returns `unknown`; the compiler would type the item plan's value.
     const items = (u?.friendIds ?? []).map((id) => construct(friendPlan, { id }) as ItemCleanupPair<Friend>);
@@ -42,24 +44,32 @@ export const friends = ({ self }: { readonly self: User }): ItemCleanupPair<Prom
     ];
   });
 
-/**
- * Suspends until the friends list exists, then gives each friend its own boundary, which shows until that friend's
- * record arrives. FriendCard puts the friend's image in a boundary of its own.
- */
 /** A fixed-size box per friend, so the fallback and the loaded card take the same space and nothing moves. */
 export const FRIEND_SLOT = { width: 170, height: 40, display: 'flex', alignItems: 'center' } as const;
 
-/** Suspends until the friends list exists, then gives each friend its own fixed-size box and boundary. */
-export function FriendList({ friends }: { readonly friends: PromiseWrapper<ReadonlyArray<Friend>> }) {
+/**
+ * Suspends until the friends list exists, then gives each friend its own fixed-size box and boundary, which shows
+ * "Loading friend..." until that friend's record arrives. FriendCard puts the friend's image in a boundary of its own.
+ */
+export function FriendList({ friends }: { readonly friends: UserCarrier<ReadonlyArray<Friend>> }) {
   return (
     <div style={{ display: 'flex', gap: 16 }}>
       {readPromise(friends).map((friend, index) => (
         <div key={index} style={FRIEND_SLOT}>
           <Suspense fallback={<span>Loading friend...</span>}>
-            <friend.FriendCard size={32} />
+            <FriendItem friend={friend} />
           </Suspense>
         </div>
       ))}
     </div>
   );
+}
+
+/**
+ * Reads the friend's selection set, which suspends until the friend's record arrives (readPromise is the read function
+ * of User's carrier), then shows the friend's FriendCard, or "No friend" when there is no such user.
+ */
+function FriendItem({ friend }: { readonly friend: Friend }) {
+  const data = readPromise(friend);
+  return data === null ? <span>No friend</span> : <data.FriendCard size={32} />;
 }

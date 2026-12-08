@@ -2,7 +2,12 @@
 // src/__isograph/Query/HomePage/normalization_ast.ts
 // One node type: a field on a record, whose data is built from the values of the nodes it selects; it also receives its
 // record's backing data as `self`. A linked selection points at the field standing for its selection set on that
-// record (`identity`, generated). Flat, deduplicated, in dependency order; the last node is the entrypoint's field.
+// record. Flat, deduplicated, in dependency order; the last node is the entrypoint's field.
+//
+// A selection set on a record is a generated field that waits for the record, through the `map` of the carrier its
+// entity declares; the runtime is unchanged. On the root record, which is backed by null and always exists, that field
+// would be `identity`; this plan has no selection set there. On a User record it is `selectionSetOnUser`.
+import type { ItemCleanupPair } from '../../../promise-wrapper';
 import { friends } from '../../../friends';
 import { HomePage } from '../../../HomePage';
 import {
@@ -15,8 +20,20 @@ import {
   image,
   name,
   user,
+  User,
+  type UserCarrier,
 } from '../../../User';
-import { identity, type NormalizationAst } from '../../../runtime';
+import type { NormalizationAst } from '../../../runtime';
+
+// The field of a selection set on a User record. Its value is in User's carrier, and is there once the record is: null
+// when there is no user, and the selection set's data otherwise.
+const selectionSetOnUser = ({
+  data,
+  self,
+}: {
+  readonly data: unknown;
+  readonly self: User;
+}): ItemCleanupPair<UserCarrier<unknown>> => [User.map(self, (u) => (u === null ? null : data)), () => {}];
 
 const normalizationAst: NormalizationAst = {
   nodes: [
@@ -49,16 +66,17 @@ const normalizationAst: NormalizationAst = {
         { alias: 'FriendAvatar', node: 8 },
       ],
     },
-    // 10. A selection set: `{ FriendCard }`, the part of HomePage's selection that sits on node 2's record.
-    { field: () => identity, args: {}, record: 2, selects: [{ alias: 'FriendCard', node: 9 }] },
+    // 10. A selection set: `{ FriendCard }`, the part of HomePage's selection that sits on node 2's record. It waits for
+    //     the best friend's record.
+    { field: () => selectionSetOnUser, args: {}, record: 2, selects: [{ alias: 'FriendCard', node: 9 }] },
     // 11. User.friends on node 0's record (the user). No selection set here: the selection set under it,
     //     `{ FriendCard }`, is the item plan the field runs once per friend.
     { field: () => friends, args: {}, record: 0, selects: null },
     // 12. A selection set: `{ Avatar bestFriend { FriendCard } friends { FriendCard } }`, the part of HomePage's
-    //     selection that sits on node 0's record. `Avatar` here is node 4's value; `bestFriend` is node 10's value, the
-    //     selection set under it; `friends` is node 11's value, the friends list.
+    //     selection that sits on node 0's record. It waits for the user's record. `Avatar` here is node 4's value;
+    //     `bestFriend` is node 10's value, the selection set under it; `friends` is node 11's value, the friends list.
     {
-      field: () => identity,
+      field: () => selectionSetOnUser,
       args: {},
       record: 0,
       selects: [
