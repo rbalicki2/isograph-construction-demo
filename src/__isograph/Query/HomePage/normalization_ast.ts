@@ -3,7 +3,9 @@
 // One node type: a field on a record, whose data is built from the values of the nodes it selects; it also receives its
 // record's backing data as `self`. A linked selection points at the field standing for its selection set on that
 // record (`identity`, generated). Flat, deduplicated, in dependency order; the last node is the entrypoint's field.
-import { Avatar, avatarUrl, bestFriend, bestFriendId, HomePage, user } from '../../../HomePage';
+import { friends } from '../../../friends';
+import { HomePage } from '../../../HomePage';
+import { Avatar, avatarUrl, bestFriend, bestFriendId, user } from '../../../User';
 import { identity, type NormalizationAst } from '../../../runtime';
 
 const normalizationAst: NormalizationAst = {
@@ -25,8 +27,12 @@ const normalizationAst: NormalizationAst = {
     { field: () => Avatar, args: {}, record: 2, selects: [{ alias: 'avatarUrl', node: 5 }] },
     // 7. A selection set: `{ Avatar }`, the part of HomePage's selection that sits on node 2's record.
     { field: () => identity, args: {}, record: 2, selects: [{ alias: 'Avatar', node: 6 }] },
-    // 8. A selection set: `{ Avatar bestFriend { Avatar } }`, the part of HomePage's selection that sits on node 0's
-    //    record. `Avatar` here is node 4's value; `bestFriend` is node 7's value, the selection set under it.
+    // 8. User.friends on node 0's record (the user). No selection set here: the selection set under it,
+    //    `{ FriendAvatar }`, is the item plan the field runs once per friend.
+    { field: () => friends, args: {}, record: 0, selects: null },
+    // 9. A selection set: `{ Avatar bestFriend { Avatar } friends { FriendAvatar } }`, the part of HomePage's selection
+    //    that sits on node 0's record. `Avatar` here is node 4's value; `bestFriend` is node 7's value, the selection
+    //    set under it; `friends` is node 8's value, the friends list.
     {
       field: () => identity,
       args: {},
@@ -34,11 +40,12 @@ const normalizationAst: NormalizationAst = {
       selects: [
         { alias: 'Avatar', node: 4 },
         { alias: 'bestFriend', node: 7 },
+        { alias: 'friends', node: 8 },
       ],
     },
-    // 9. Query.HomePage on the root record, the entrypoint's field. Its selection set is
-    //    `{ user { Avatar bestFriend { Avatar } } }`; `user` here is node 8's value.
-    { field: () => HomePage, args: {}, record: 'Root', selects: [{ alias: 'user', node: 8 }] },
+    // 10. Query.HomePage on the root record, the entrypoint's field. Its selection set is
+    //     `{ user { Avatar bestFriend { Avatar } friends { FriendAvatar } } }`; `user` here is node 9's value.
+    { field: () => HomePage, args: {}, record: 'Root', selects: [{ alias: 'user', node: 9 }] },
   ],
 };
 export default normalizationAst;

@@ -1,0 +1,52 @@
+// User.friends, converted by hand like the fields in User.tsx. It is a module of its own because it imports the friend
+// item plan, which imports the fields in User.tsx.
+import friendPlan from './__isograph/User/friends/normalization_ast';
+import {
+  chainDisposable,
+  type ItemCleanupPair,
+  type PromiseWrapper,
+  readPromise,
+  wrapResolvedValue,
+} from './promise-wrapper';
+import { Suspense } from 'react';
+import { type Component, construct } from './runtime';
+import type { User } from './User';
+
+/** The value of a friend's item plan: the selection set `{ FriendAvatar }` on that friend. */
+export type Friend = { readonly FriendAvatar: Component<{ size: number }> };
+
+// A list, handled entirely inside this field: the runtime constructs it once, like any other field, and does not know
+// that its value is a list. Once the user resolves, the field runs `construct` on the item plan (the selection set
+// under `friends`, in HomePage's literal) once per friend id, with that id as the variable `id`; all friends start in
+// parallel. The item plan is hand-written; the compiler would generate it. The cleanup destroys every item plan that
+// started; if the user never resolved, no item plan started and there is nothing to destroy.
+
+// export const friends = iso(`
+//   field User.friends to Array<User>
+// `)(({ self }): ItemCleanupPair<PromiseWrapper<ReadonlyArray<Friend>>> =>
+//   chainDisposable(self, (u) => {
+//     const items = (u?.friendIds ?? []).map((id) => construct(friendPlan, { id }));
+//     return [
+//       wrapResolvedValue(items.map(([friend]) => friend)),
+//       () => items.forEach(([, cleanup]) => cleanup()),
+//     ];
+//   }),
+// );
+export const friends = ({ self }: { readonly self: User }): ItemCleanupPair<PromiseWrapper<ReadonlyArray<Friend>>> =>
+  chainDisposable(self, (u) => {
+    // `construct` returns `unknown`; the compiler would type the item plan's value.
+    const items = (u?.friendIds ?? []).map((id) => construct(friendPlan, { id }) as ItemCleanupPair<Friend>);
+    return [
+      wrapResolvedValue<ReadonlyArray<Friend>>(items.map(([friend]) => friend)),
+      () => items.forEach(([, cleanup]) => cleanup()),
+    ];
+  });
+
+/** Suspends until the friends list exists, then gives each friend's avatar its own boundary. */
+export function FriendList({ friends }: { readonly friends: PromiseWrapper<ReadonlyArray<Friend>> }) {
+  return readPromise(friends).map((friend, index) => (
+    <Suspense key={index} fallback={<p>Loading friend...</p>}>
+      <friend.FriendAvatar size={32} />
+    </Suspense>
+  ));
+}

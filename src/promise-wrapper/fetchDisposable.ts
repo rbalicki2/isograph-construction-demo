@@ -6,7 +6,11 @@ import { type NotSet, type PromiseWrapper, wrapPromise } from './PromiseWrapper'
 
 const DELAY_MS = 1000;
 
-type FakeUser = { readonly avatarUrl: string; readonly bestFriendId: string | null };
+type FakeUser = {
+  readonly avatarUrl: string;
+  readonly bestFriendId: string | null;
+  readonly friendIds: ReadonlyArray<string>;
+};
 
 function avatarDataUri(color: string, label: string): string {
   const svg =
@@ -18,8 +22,11 @@ function avatarDataUri(color: string, label: string): string {
 }
 
 const users: { readonly [id: string]: FakeUser } = {
-  u1: { avatarUrl: avatarDataUri('#777777', 'u1'), bestFriendId: 'u2' },
-  u2: { avatarUrl: avatarDataUri('#2a7a4b', 'u2'), bestFriendId: null },
+  u1: { avatarUrl: avatarDataUri('#777777', 'u1'), bestFriendId: 'u2', friendIds: ['u3', 'u4', 'u5'] },
+  u2: { avatarUrl: avatarDataUri('#2a7a4b', 'u2'), bestFriendId: null, friendIds: [] },
+  u3: { avatarUrl: avatarDataUri('#2b5fa8', 'u3'), bestFriendId: null, friendIds: [] },
+  u4: { avatarUrl: avatarDataUri('#a8432b', 'u4'), bestFriendId: null, friendIds: [] },
+  u5: { avatarUrl: avatarDataUri('#7a2ba8', 'u5'), bestFriendId: null, friendIds: [] },
 };
 
 /** The signed-in user, whom `/user` returns. */
@@ -37,23 +44,23 @@ function respond(url: string): FakeUser | null {
 }
 
 /**
- * Starts the request now. The wrapper resolves with the response body after DELAY_MS. The cleanup cancels the request
- * if it has not ended; the wrapper of a cancelled request never settles.
+ * Starts a fake request named `name` now. The wrapper resolves with `answer()` after DELAY_MS, or rejects with what
+ * `answer` throws. The cleanup cancels the request if it has not ended; the wrapper of a cancelled request never
+ * settles.
  */
-export function fetchDisposable<T>(url: string): ItemCleanupPair<PromiseWrapper<T>> {
-  log(`request ${url} start`);
+function fakeRequest<T>(name: string, answer: () => T): ItemCleanupPair<PromiseWrapper<T>> {
+  log(`request ${name} start`);
   let ended = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const promise = new Promise<Exclude<T, NotSet>>((resolve, reject) => {
     timer = setTimeout(() => {
       ended = true;
       try {
-        // As with a real fetch's JSON, the caller states the body's type T.
-        const body = respond(url) as Exclude<T, NotSet>;
-        log(`request ${url} end`);
+        const body = answer() as Exclude<T, NotSet>;
+        log(`request ${name} end`);
         resolve(body);
       } catch (error) {
-        log(`request ${url} failed`);
+        log(`request ${name} failed`);
         reject(error);
       }
     }, DELAY_MS);
@@ -64,8 +71,32 @@ export function fetchDisposable<T>(url: string): ItemCleanupPair<PromiseWrapper<
       clearTimeout(timer);
       if (!ended) {
         ended = true;
-        log(`request ${url} cancelled`);
+        log(`request ${name} cancelled`);
       }
     },
   ];
+}
+
+/**
+ * Starts the request now. The wrapper resolves with the response body after DELAY_MS. The cleanup cancels the request
+ * if it has not ended; the wrapper of a cancelled request never settles.
+ */
+export function fetchDisposable<T>(url: string): ItemCleanupPair<PromiseWrapper<T>> {
+  // As with a real fetch's JSON, the caller states the body's type T.
+  return fakeRequest<T>(url, () => respond(url) as T);
+}
+
+/**
+ * Starts loading the image at `url` now. The wrapper resolves with `url` after DELAY_MS, once the image is loaded. The
+ * fake image server serves only the users' avatars; the log names an image by the user whose avatar it is, since the
+ * data URI itself is too long to read.
+ */
+export function fetchImageDisposable(url: string): ItemCleanupPair<PromiseWrapper<string>> {
+  const userId = Object.entries(users).find(([, fakeUser]) => fakeUser.avatarUrl === url)?.[0];
+  return fakeRequest<string>(`image of ${userId ?? 'an unknown user'}`, () => {
+    if (userId === undefined) {
+      throw new Error('fetchImageDisposable: no fake image at that URL');
+    }
+    return url;
+  });
 }
