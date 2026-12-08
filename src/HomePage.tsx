@@ -5,13 +5,15 @@ import type { ItemCleanupPair, PromiseWrapper } from './promise-wrapper';
 import { Suspense } from 'react';
 import type { Component } from './runtime';
 
-// data.user.Avatar and data.user.bestFriend.Avatar are Avatar's values, one per record. Each suspends inside its own
-// boundary, so each step of the waterfall is visible. data.user.friends is the friends list; the list and each friend's
-// avatar suspend inside their own boundaries.
+// data.user.Avatar is Avatar's value on the user; it suspends until the user's record arrives.
+// data.user.bestFriend.FriendCard is FriendCard's value on the best friend; it suspends until the best friend's record
+// arrives, then shows the name and suspends again, inside its own boundary, until the image is loaded.
+// data.user.friends is the friends list; the list and each friend suspend inside their own boundaries, and each
+// friend's image inside another. Each step of the waterfall is visible.
 
 // export const HomePage = iso(`
 //   field Query.HomePage {
-//     user { Avatar bestFriend { Avatar } friends { FriendAvatar } }
+//     user { Avatar bestFriend { FriendCard } friends { FriendCard } }
 //   }
 // `)(({ data }): ItemCleanupPair<Component<{}>> => {
 //   console.log('creating HomePage');
@@ -19,7 +21,7 @@ import type { Component } from './runtime';
 //     () => (
 //       <main>
 //         <Suspense fallback={<p>Loading user...</p>}><data.user.Avatar size={48} /></Suspense>
-//         <Suspense fallback={<p>Loading best friend...</p>}><data.user.bestFriend.Avatar size={32} /></Suspense>
+//         <Suspense fallback={<p>Loading best friend...</p>}><data.user.bestFriend.FriendCard size={32} /></Suspense>
 //         <Suspense fallback={<p>Loading friends...</p>}><FriendList friends={data.user.friends} /></Suspense>
 //       </main>
 //     ),
@@ -32,7 +34,7 @@ export const HomePage = ({
   readonly data: {
     readonly user: {
       readonly Avatar: Component<{ size: number }>;
-      readonly bestFriend: { readonly Avatar: Component<{ size: number }> };
+      readonly bestFriend: { readonly FriendCard: Component<{ size: number }> };
       readonly friends: PromiseWrapper<ReadonlyArray<Friend>>;
     };
   };
@@ -47,7 +49,7 @@ export const HomePage = ({
         </Suspense>
         <p>Best friend</p>
         <Suspense fallback={<p>Loading best friend...</p>}>
-          <data.user.bestFriend.Avatar size={32} />
+          <data.user.bestFriend.FriendCard size={32} />
         </Suspense>
         <p>Friends</p>
         <Suspense fallback={<p>Loading friends...</p>}>
