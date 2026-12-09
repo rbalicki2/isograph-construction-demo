@@ -1,60 +1,71 @@
-// User.friends, converted by hand like the fields in User.tsx. It is a module of its own because it imports the friend
-// item plan, which imports the fields in User.tsx.
-import friendPlan from './__isograph/User/friends/normalization_ast';
-import {
-  chainDisposable,
-  type ItemCleanupPair,
-  readPromise,
-  wrapResolvedValue,
-} from './promise-wrapper';
+// User.friends, converted by hand like the fields in User.tsx, and the components that render its value.
 import { Suspense } from 'react';
-import { type Component, construct } from './runtime';
-import type { User, UserCarrier } from './User';
+import {
+  fetchDisposable,
+  type ItemCleanupPair,
+  joinCleanups,
+  type Mappable,
+  mapNullablePromiseWrapper,
+  type PromiseWrapper,
+  readPromise,
+} from './promise-wrapper';
+import type { Component } from './runtime';
+import type { User } from './User';
 
 /**
- * The value of a friend's item plan: the selection set `{ FriendCard }` on that friend, in User's carrier. It is there
- * once the friend's record is, and is null when there is no such user.
+ * A friend in HomePage's selection: the selection set `{ FriendCard }` on that friend, there once the friend's record
+ * is, and null when there is no such user.
  */
-export type Friend = UserCarrier<{ readonly FriendCard: Component<{ size: number }> } | null>;
+export type Friend = PromiseWrapper<{ readonly FriendCard: Component<{ size: number }> } | null>;
 
-// A list, handled entirely inside this field: the runtime constructs it once, like any other field, and does not know
-// that its value is a list. Once the user resolves, the field runs `construct` on the item plan (the selection set
-// under `friends`, in HomePage's literal) once per friend id, with that id as the variable `id`; all friends start in
-// parallel. The item plan is hand-written; the compiler would generate it. The cleanup destroys every item plan that
-// started; if the user never resolved, no item plan started and there is nothing to destroy.
+/** The map of a list of wrappers of nullable records: each element is mapped as `mapNullablePromiseWrapper` maps it. */
+export const mapListOfNullablePromiseWrappers = <R, T>(
+  list: ReadonlyArray<PromiseWrapper<R | null>>,
+  getSelectionSet: (record: R) => T,
+): ReadonlyArray<PromiseWrapper<T | null>> =>
+  list.map((wrapper) => mapNullablePromiseWrapper(wrapper, getSelectionSet));
+
+// A list. loadEntrypoint constructs it once, like any other field, and does not know that its value is a list: the
+// list is the map's business. The ids are on the user's record, so the list exists as soon as the field does. Each
+// friend is its own request, and all friends start in parallel when the field is constructed. The value is one
+// PromiseWrapper of the friend's JSON per id, and the map runs the selection set written under `friends` on each
+// friend's record once it arrives. The cleanup cancels every request that has not ended; the runtime disposes the
+// fields it constructed on each friend's record.
 
 // export const friends = iso(`
 //   field User.friends to Array<User>
-// `)(({ self }): ItemCleanupPair<UserCarrier<ReadonlyArray<Friend>>> =>
-//   chainDisposable(self, (u) => {
-//     const items = (u?.friendIds ?? []).map((id) => construct(friendPlan, { id }));
-//     return [
-//       wrapResolvedValue(items.map(([friend]) => friend)),
-//       () => items.forEach(([, cleanup]) => cleanup()),
-//     ];
-//   }),
-// );
-export const friends = ({ self }: { readonly self: User }): ItemCleanupPair<UserCarrier<ReadonlyArray<Friend>>> =>
-  chainDisposable(self, (u) => {
-    // `construct` returns `unknown`; the compiler would type the item plan's value.
-    const items = (u?.friendIds ?? []).map((id) => construct(friendPlan, { id }) as ItemCleanupPair<Friend>);
-    return [
-      wrapResolvedValue<ReadonlyArray<Friend>>(items.map(([friend]) => friend)),
-      () => items.forEach(([, cleanup]) => cleanup()),
-    ];
-  });
+// `)(({
+//   self,
+// }: {
+//   readonly self: typeof User;
+// }): ItemCleanupPair<Mappable<ReadonlyArray<PromiseWrapper<typeof User | null>>, typeof User>> => {
+//   const [wrappers, cancel] = joinCleanups(
+//     ...self.friendIds.map((id) => fetchDisposable<typeof User | null>(`/users/${id}`)),
+//   );
+//   return [{ value: wrappers, map: mapListOfNullablePromiseWrappers }, cancel];
+// });
+export const friends = ({
+  self,
+}: {
+  readonly self: typeof User;
+}): ItemCleanupPair<Mappable<ReadonlyArray<PromiseWrapper<typeof User | null>>, typeof User>> => {
+  const [wrappers, cancel] = joinCleanups(
+    ...self.friendIds.map((id) => fetchDisposable<typeof User | null>(`/users/${id}`)),
+  );
+  return [{ value: wrappers, map: mapListOfNullablePromiseWrappers }, cancel];
+};
 
 /** A fixed-size box per friend, so the fallback and the loaded card take the same space and nothing moves. */
 export const FRIEND_SLOT = { width: 170, height: 40, display: 'flex', alignItems: 'center' } as const;
 
 /**
- * Suspends until the friends list exists, then gives each friend its own fixed-size box and boundary, which shows
- * "Loading friend..." until that friend's record arrives. FriendCard puts the friend's image in a boundary of its own.
+ * Gives each friend its own fixed-size box and boundary, which shows "Loading friend..." until that friend's record
+ * arrives. FriendCard puts the friend's image in a boundary of its own.
  */
-export function FriendList({ friends }: { readonly friends: UserCarrier<ReadonlyArray<Friend>> }) {
+export function FriendList({ friends }: { readonly friends: ReadonlyArray<Friend> }) {
   return (
     <div style={{ display: 'flex', gap: 16 }}>
-      {readPromise(friends).map((friend, index) => (
+      {friends.map((friend, index) => (
         <div key={index} style={FRIEND_SLOT}>
           <Suspense fallback={<span>Loading friend...</span>}>
             <FriendItem friend={friend} />
@@ -66,8 +77,8 @@ export function FriendList({ friends }: { readonly friends: UserCarrier<Readonly
 }
 
 /**
- * Reads the friend's selection set, which suspends until the friend's record arrives (readPromise is the read function
- * of User's carrier), then shows the friend's FriendCard, or "No friend" when there is no such user.
+ * Reads the friend's selection set, which suspends until the friend's record arrives, then shows the friend's
+ * FriendCard, or "No friend" when there is no such user.
  */
 function FriendItem({ friend }: { readonly friend: Friend }) {
   const data = readPromise(friend);

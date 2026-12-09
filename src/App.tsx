@@ -11,16 +11,15 @@ export function App() {
   // Constructs the entrypoint once, after the first render. Construction starts the /user request; the cleanup calls
   // every field's cleanup, which cancels any request still in flight.
   useEffect(() => {
-    const [value, cleanup] = loadHomePage({});
-    // The entrypoint's value is HomePage's value. `construct` returns `unknown`; the compiler would type the entrypoint.
-    setHomePage(() => value as Component<{}>);
+    const [value, cleanup] = loadHomePage();
+    setHomePage(() => value);
     return cleanup;
   }, []);
 
   return (
     <>
-      {/* HomePage never suspends; its user section, the best friend, the friends list, each friend and each
-          FriendCard's image suspend inside their own boundaries. */}
+      {/* HomePage never suspends; its user section, the best friend, each friend and each FriendCard's image suspend
+          inside their own boundaries. */}
       <Suspense fallback={null}>{HomePage === null ? null : <HomePage />}</Suspense>
       <Log />
     </>

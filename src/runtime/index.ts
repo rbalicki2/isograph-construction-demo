@@ -1,53 +1,95 @@
-// @isograph/runtime: only what the normalization AST and the entrypoint need. Nothing here knows about time or
-// PromiseWrapper, and nothing here logs.
+// @isograph/runtime: only what the load plan and the entrypoint need. Nothing here knows about time, PromiseWrapper or
+// what fields return, and nothing here logs. The load plan's types and `loadEntrypoint` are copied from i2
+// libs/isograph-runtime/src/loadPlan.ts; `Component` is added.
 import type { ReactNode } from 'react';
 import type { CleanupFn, ItemCleanupPair } from '../promise-wrapper/disposable-types';
 
-export type Component<TRenderProps> = (renderProps: TRenderProps) => ReactNode;
-
-export type JsonValue = null | boolean | number | string | ReadonlyArray<JsonValue> | JsonObject;
-export type JsonObject = { readonly [key: string]: JsonValue };
-
-/** The entrypoint's variables by name. */
-export type Variables = { readonly [name: string]: JsonValue };
-
 /**
- * Flat, deduplicated, in dependency order: a node refers only to earlier nodes. The last node is the entrypoint's
- * field.
+ * A load plan: the nodes of one record, in construction order. A node refers only to earlier nodes of its own plan. The
+ * plan's value is its last node's value.
  */
-export type NormalizationAst = { readonly nodes: ReadonlyArray<Node> };
+export type LoadPlan = ReadonlyArray<LoadPlanNode>;
 
-/** A field on a record. */
-export type Node = {
-  /** Called when the node is constructed, not when the AST module is evaluated. */
+export type LoadPlanNode = FieldNode | ApplySelectionSetNode | SelectionSetNode;
+
+/** Its value is the constructed field's `value`. */
+export type FieldNode = {
+  readonly kind: 'Field';
+  /** Called when the node is constructed, not when the load plan's module is evaluated. */
   readonly field: () => FieldFn;
   readonly args: Args;
-  readonly record: RecordRef;
-  /** `null` for a field with no selection set, and non-empty otherwise. */
-  readonly selects: Selects | null;
+  /**
+   * The index, in this plan, of the SelectionSet node whose value becomes `data`: the field's own braces. `null` when
+   * its literal has no braces.
+   */
+  readonly dataIndex: number | null;
+  /**
+   * The plan for each record the field's value points to: every field selected under the field, merged over every
+   * use site, and each use site's selection set. The field's `map` runs it once per record. `null` when no use site
+   * writes braces under the field.
+   */
+  readonly nestedPlan: LoadPlan | null;
 };
 
-/** The field's arguments by name. */
-export type Args = { readonly [name: string]: ArgumentValue };
-export type ArgumentValue =
-  | { readonly kind: 'Literal'; readonly value: JsonValue }
-  | { readonly kind: 'Variable'; readonly name: string };
+/**
+ * One use site that writes braces under a field. Its value is the field's `map` over the nodes that the field's nested
+ * plan constructed on each record, picking the value of node `selectionSetIndex` from them.
+ */
+export type ApplySelectionSetNode = {
+  readonly kind: 'ApplySelectionSet';
+  /** The index, in this plan, of the field's Field node. */
+  readonly fieldIndex: number;
+  /** The index, in that field's nested plan, of the SelectionSet node for this use site's braces. */
+  readonly selectionSetIndex: number;
+};
 
-export type Selects = readonly [Select, ...ReadonlyArray<Select>];
-/** `node` is the index of an earlier node, whose value becomes `data[alias]`. */
-export type Select = { readonly alias: string; readonly node: number };
+/** One set of braces on the record. Its value is an object: for each alias, the value of a node. */
+export type SelectionSetNode = {
+  readonly kind: 'SelectionSet';
+  readonly selectionSet: SelectionSet;
+};
+
+/** One element per argument. */
+export type Args = ReadonlyArray<{
+  readonly name: string;
+  readonly value: ArgumentValue;
+}>;
 
 /**
- * 'Root': the entrypoint's root record (here Query's one record), backed by null. Otherwise the index of an earlier node:
- * every field's value backs a record (a named entity's with `to`, the field's anonymous entity's without).
+ * One element per alias. `nodeIndex` is the index, in the plan that holds the SelectionSet node, of the node whose
+ * value the alias gets.
  */
-export type RecordRef = 'Root' | number;
+export type SelectionSet = ReadonlyArray<{
+  readonly alias: string;
+  readonly nodeIndex: number;
+}>;
 
-/** A field's arguments with the entrypoint's variables substituted. */
 export type FieldParameters = { readonly [name: string]: JsonValue };
 
+export type ArgumentValue =
+  | { readonly kind: 'Variable'; readonly name: VariableName }
+  | { readonly kind: 'Literal'; readonly value: number | boolean | null }
+  | { readonly kind: 'String'; readonly value: string }
+  | {
+      readonly kind: 'Object';
+      readonly value: ReadonlyArray<readonly [string, ArgumentValue]>;
+    }
+  | { readonly kind: 'List'; readonly value: ReadonlyArray<ArgumentValue> };
+
+declare const variableNameBrand: unique symbol;
+export type VariableName = string & { readonly [variableNameBrand]: true };
+
+export type Variables = { readonly [name: VariableName]: JsonValue };
+
+export type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue };
+
 export type FieldInput = {
-  /** The values of the nodes in `selects`, by alias; `null` when `selects` is null. */
   readonly data: unknown;
   readonly parameters: FieldParameters;
   /** The backing data of the record the field sits on. */
@@ -55,106 +97,240 @@ export type FieldInput = {
 };
 
 /**
- * A field's constructor, as the AST stores it. Each field declares the precise `data` and `self` its selection set and
- * record give it, so the AST cannot store them under one parameter type. A parameter of type `never` accepts every
- * field without a cast; `construct` calls it as an `UntypedFieldFn`. The compiler guarantees that the values
- * `construct` passes match what each field declares.
+ * A field's function. Any value and any map: the runtime passes `value` through and calls `map` without reading either.
+ * Each field declares its own `data`, `self`, value and map types, so the plan stores fields under `never` parameters,
+ * which accept every field without a cast. The compiler guarantees that what the executor passes matches each
+ * declaration.
  */
-export type FieldFn = (input: never) => ItemCleanupPair<unknown>;
-type UntypedFieldFn = (input: FieldInput) => ItemCleanupPair<unknown>;
+export type FieldFn = (input: never) => ItemCleanupPair<{
+  readonly value: unknown;
+  readonly map: (value: never, getSelectionSet: never) => unknown;
+}>;
 
-/** A selection set's value is its data. */
-export const identity = ({ data }: { readonly data: unknown }): ItemCleanupPair<unknown> => [data, () => {}];
+/** What the executor calls a field as. `FieldFn` erases each field's input and map; this is the one place they meet. */
+type RunnableField = (input: FieldInput) => ItemCleanupPair<{
+  readonly value: unknown;
+  readonly map: (
+    value: unknown,
+    getSelectionSet: (record: unknown) => unknown,
+  ) => unknown;
+}>;
+
+/** A node of a plan run on one record. */
+type ConstructedNode = {
+  readonly value: unknown;
+  /**
+   * The field's `map` over the nodes its nested plan constructed on each record, with `pick` applied to each record's
+   * nodes. `null` for a node that is not a field and for a field without a nested plan.
+   */
+  readonly mapNestedNodes:
+    | ((
+        pick: (nestedNodes: ReadonlyArray<ConstructedNode>) => unknown,
+      ) => unknown)
+    | null;
+};
 
 /**
- * One forward pass, synchronously: for each node, call its field with `data` (its selects' values), `parameters` (its
- * args with `variables` substituted) and `self` (its record's value). Returns the last node's value and a cleanup that
- * calls every field's cleanup once, in reverse order.
- *
- * If a field throws, the fields constructed so far are cleaned up in reverse order and the error is rethrown.
- *
- * The returned cleanup throws if called a second time: a second call means two owners dispose the same value, which is
- * a bug in the caller, and a no-op would hide it.
+ * Runs `plan` on `record` and returns its last node's value, with the run's cleanup. The returned cleanup throws on a
+ * second call: two owners disposing one value is a caller bug that a no-op would hide.
  */
-export function construct(ast: NormalizationAst, variables: Variables): ItemCleanupPair<unknown> {
-  if (ast.nodes.length === 0) {
-    throw new Error('construct: the normalization AST has no nodes; its last node is the entrypoint field.');
-  }
-  const values: unknown[] = [];
-  const cleanups: CleanupFn[] = [];
-  try {
-    for (const [index, node] of ast.nodes.entries()) {
-      // The one place types are erased: see FieldFn.
-      const field = node.field() as UntypedFieldFn;
-      const [value, cleanup] = field({
-        data: node.selects === null ? null : selectionData(node.selects, values, index),
-        parameters: substitute(node.args, variables),
-        self: node.record === 'Root' ? null : earlierValue(values, node.record, index),
-      });
-      values.push(value);
-      cleanups.push(cleanup);
-    }
-  } catch (error) {
-    throwAll([error, ...runInReverse(cleanups)], 'construct: a field threw, and cleaning up the constructed fields threw.');
+export function loadEntrypoint(
+  plan: LoadPlan,
+  variables: Variables,
+  record: unknown,
+): ItemCleanupPair<unknown> {
+  const [nodes, cleanup] = runPlan(plan, variables, record);
+  const last = nodes[nodes.length - 1];
+  if (last === undefined) {
+    throw new Error('loadEntrypoint: the plan has no nodes.');
   }
 
   let disposed = false;
   return [
-    values[values.length - 1],
+    last.value,
     () => {
       if (disposed) {
-        throw new Error('construct: the cleanup should only be called once.');
+        throw new Error(
+          'loadEntrypoint: the cleanup should only be called once.',
+        );
       }
       disposed = true;
-      const errors = runInReverse(cleanups);
-      if (errors.length > 0) {
-        throwAll(errors, 'construct: more than one field cleanup threw.');
-      }
+      cleanup();
     },
   ];
 }
 
-/** The value of node `ref`, which must come before node `index`. */
-function earlierValue(values: ReadonlyArray<unknown>, ref: number, index: number): unknown {
-  if (!Number.isInteger(ref) || ref < 0 || ref >= index) {
-    throw new Error(`construct: node ${index} refers to node ${ref}, which does not come before it.`);
+/**
+ * Constructs each node of `plan` on `record`, in order, once. A field's `map` runs the field's nested plan on each
+ * record it hands over; the field's cleanup disposes those runs, in reverse, before the field's own cleanup. The run's
+ * cleanup disposes the nodes in reverse. When a node throws, the constructed part of the run, including the nested runs
+ * its fields started, is disposed in reverse, and the error is rethrown.
+ */
+function runPlan(
+  plan: LoadPlan,
+  variables: Variables,
+  record: unknown,
+): ItemCleanupPair<ReadonlyArray<ConstructedNode>> {
+  const nodes: ConstructedNode[] = [];
+  const cleanups: CleanupFn[] = [];
+  try {
+    for (const [index, node] of plan.entries()) {
+      switch (node.kind) {
+        case 'Field': {
+          // `FieldFn` takes `never` and returns a map over `never`; the plan pairs each field with its own input.
+          const field = node.field() as unknown as RunnableField;
+          const [item, cleanup] = field({
+            data:
+              node.dataIndex == null
+                ? null
+                : earlierNode(nodes, node.dataIndex, index).value,
+            parameters: substitute(node.args, variables),
+            self: record,
+          });
+          const nestedPlan = node.nestedPlan;
+          if (nestedPlan == null) {
+            nodes.push({ value: item.value, mapNestedNodes: null });
+            cleanups.push(cleanup);
+            break;
+          }
+          const nestedCleanups: CleanupFn[] = [];
+          // Kept before `map` runs the nested plan, so that a nested run that throws disposes this field and the runs
+          // it already started.
+          cleanups.push(() => disposeInReverse([cleanup, ...nestedCleanups]));
+          const nestedNodes = item.map(item.value, (target) => {
+            const [run, runCleanup] = runPlan(nestedPlan, variables, target);
+            nestedCleanups.push(runCleanup);
+            return run;
+          });
+          nodes.push({
+            value: item.value,
+            // `map` composes, so the function it is given here receives what the function above returned.
+            mapNestedNodes: (pick) =>
+              item.map(nestedNodes, (run) =>
+                pick(run as ReadonlyArray<ConstructedNode>),
+              ),
+          });
+          break;
+        }
+        case 'ApplySelectionSet': {
+          const mapNestedNodes = earlierNode(
+            nodes,
+            node.fieldIndex,
+            index,
+          ).mapNestedNodes;
+          if (mapNestedNodes == null) {
+            throw new Error(
+              `loadEntrypoint: node ${index} applies a selection set to node ${node.fieldIndex}, which is not a field with a nested plan.`,
+            );
+          }
+          const selectionSetIndex = node.selectionSetIndex;
+          nodes.push({
+            value: mapNestedNodes(
+              (nestedNodes) => nestedNode(nestedNodes, selectionSetIndex).value,
+            ),
+            mapNestedNodes: null,
+          });
+          break;
+        }
+        case 'SelectionSet': {
+          nodes.push({
+            value: selectionData(node.selectionSet, nodes, index),
+            mapNestedNodes: null,
+          });
+          break;
+        }
+      }
+    }
+  } catch (error) {
+    throwAll(
+      [error, ...runInReverse(cleanups)],
+      'loadEntrypoint: a field threw, and cleaning up the constructed fields threw.',
+    );
   }
-  return values[ref];
+  return [nodes, () => disposeInReverse(cleanups)];
+}
+
+function earlierNode(
+  nodes: ReadonlyArray<ConstructedNode>,
+  ref: number,
+  index: number,
+): ConstructedNode {
+  // An index that is negative, fractional or not before `index` names no node.
+  const node = ref < index ? nodes[ref] : undefined;
+  if (node === undefined) {
+    throw new Error(
+      `loadEntrypoint: node ${index} refers to node ${ref}, which does not come before it.`,
+    );
+  }
+  return node;
+}
+
+/** The node at `ref` of a nested run, which an ApplySelectionSet node picks once the run is complete. */
+function nestedNode(
+  nestedNodes: ReadonlyArray<ConstructedNode>,
+  ref: number,
+): ConstructedNode {
+  const node = nestedNodes[ref];
+  if (node === undefined) {
+    throw new Error(`loadEntrypoint: the nested plan has no node ${ref}.`);
+  }
+  return node;
 }
 
 function selectionData(
-  selects: Selects,
-  values: ReadonlyArray<unknown>,
+  selectionSet: SelectionSet,
+  nodes: ReadonlyArray<ConstructedNode>,
   index: number,
 ): { readonly [alias: string]: unknown } {
-  return Object.fromEntries(selects.map(({ alias, node }) => [alias, earlierValue(values, node, index)]));
+  return Object.fromEntries(
+    selectionSet.map(({ alias, nodeIndex }) => [
+      alias,
+      earlierNode(nodes, nodeIndex, index).value,
+    ]),
+  );
 }
 
-/**
- * Each argument with `variables` substituted. An argument whose variable is absent from `variables` is omitted, as
- * in the existing runtime's `childVariables`: an absent variable is an omitted optional argument.
- */
+/** An absent variable is an omitted optional argument. */
 function substitute(args: Args, variables: Variables): FieldParameters {
   return Object.fromEntries(
-    Object.entries(args).flatMap(([name, value]) => {
-      switch (value.kind) {
-        case 'Literal':
-          return [[name, value.value]];
-        case 'Variable': {
-          const substituted = Object.hasOwn(variables, value.name) ? variables[value.name] : undefined;
-          return substituted === undefined ? [] : [[name, substituted]];
-        }
-      }
+    args.flatMap(({ name, value }) => {
+      const substituted = argumentValue(value, variables);
+      return substituted === undefined ? [] : [[name, substituted]];
     }),
   );
 }
 
-/** Calls every cleanup, last first, even if some throw. Returns what they threw, in call order. */
-function runInReverse(cleanups: ReadonlyArray<CleanupFn>): ReadonlyArray<unknown> {
+function argumentValue(
+  value: ArgumentValue,
+  variables: Variables,
+): JsonValue | undefined {
+  switch (value.kind) {
+    case 'Variable':
+      return Object.hasOwn(variables, value.name)
+        ? variables[value.name]
+        : undefined;
+    case 'Literal':
+    case 'String':
+      return value.value;
+    case 'Object':
+      return Object.fromEntries(
+        value.value.map(([name, entry]) => [
+          name,
+          argumentValue(entry, variables) ?? null,
+        ]),
+      );
+    case 'List':
+      return value.value.map((item) => argumentValue(item, variables) ?? null);
+  }
+}
+
+function runInReverse(
+  cleanups: ReadonlyArray<CleanupFn>,
+): ReadonlyArray<unknown> {
   const errors: unknown[] = [];
-  for (let i = cleanups.length - 1; i >= 0; i--) {
+  for (const cleanup of [...cleanups].reverse()) {
     try {
-      cleanups[i]?.();
+      cleanup();
     } catch (error) {
       errors.push(error);
     }
@@ -162,10 +338,20 @@ function runInReverse(cleanups: ReadonlyArray<CleanupFn>): ReadonlyArray<unknown
   return errors;
 }
 
-/** Throws the one error, or an AggregateError of all of them, so that no error is dropped. */
+/** Calls every cleanup, last first, and throws what they threw. */
+function disposeInReverse(cleanups: ReadonlyArray<CleanupFn>): void {
+  const errors = runInReverse(cleanups);
+  if (errors.length > 0) {
+    throwAll(errors, 'loadEntrypoint: more than one cleanup threw.');
+  }
+}
+
 function throwAll(errors: ReadonlyArray<unknown>, message: string): never {
   if (errors.length === 1) {
     throw errors[0];
   }
   throw new AggregateError(errors, message);
 }
+
+/** The value of a field that renders: a React component, opaque to Isograph. */
+export type Component<TRenderProps> = (renderProps: TRenderProps) => ReactNode;
